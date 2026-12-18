@@ -1,0 +1,79 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: myapp
+  labels:
+    app: myapp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: myapp
+  template:
+    metadata:
+      labels:
+        app: myapp
+    spec:
+      initContainers:
+        - name: install-dependencies
+          image: node:24-alpine
+          workingDir: /app
+          command:
+            - /bin/sh
+            - -ec
+            - cp -R /source/. /app/ && npm ci --omit=dev
+          volumeMounts:
+            - name: source
+              mountPath: /source
+              readOnly: true
+            - name: app
+              mountPath: /app
+      containers:
+        - name: myapp
+          image: node:24-alpine
+          workingDir: /app
+          command:
+            - node
+            - index.js
+          ports:
+            - name: http
+              containerPort: 4444
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          volumeMounts:
+            - name: app
+              mountPath: /app
+              readOnly: true
+      volumes:
+        - name: source
+          configMap:
+            name: myapp-source
+        - name: app
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: myapp
+  labels:
+    app: myapp
+spec:
+  selector:
+    app: myapp
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+  type: ClusterIP
