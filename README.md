@@ -6,9 +6,11 @@ pipeline that deploys the app to Kubernetes.
 ## Jenkins
 
 Create a Pipeline job that checks out this repository and runs the `Jenkinsfile`.
-The Jenkins agent must have Node.js/npm and `kubectl` installed. Configure its
-default Kubernetes context to use `https://kubernetes:6443` and provide working
-cluster credentials. The pipeline runs `npm ci` and `npm test` before deployment.
+The Jenkins agent needs `curl`, `tar`, `sha256sum`, and `kubectl`; the pipeline
+downloads the latest Node.js 24 Linux binary from the official distribution and
+verifies its checksum. Configure the agent's default Kubernetes context to use
+`https://kubernetes:6443` and provide working cluster credentials. The pipeline
+runs `npm ci` and `npm test` before deployment.
 
 ## Deployment
 

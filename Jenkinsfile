@@ -11,15 +11,46 @@ pipeline {
         stage('Build') {
             steps {
                 sh '''
-                    node --version
-                    npm ci
+                    set -eu
+                    case "$(uname -m)" in
+                        x86_64) node_arch=x64 ;;
+                        aarch64|arm64) node_arch=arm64 ;;
+                        *)
+                            echo "Unsupported Jenkins agent architecture: $(uname -m)" >&2
+                            exit 1
+                            ;;
+                    esac
+
+                    node_dir="$WORKSPACE/.tools/node24"
+                    download_dir="$(mktemp -d)"
+                    trap 'rm -rf "$download_dir"' EXIT
+                    curl --fail --silent --show-error --location \
+                        https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt \
+                        -o "$download_dir/SHASUMS256.txt"
+                    archive="$(awk -v arch="$node_arch" '$2 ~ ("linux-" arch "\\.tar\\.xz$") { print $2; exit }' "$download_dir/SHASUMS256.txt")"
+                    if [ -z "$archive" ]; then
+                        echo "Could not find a Node.js 24 archive for linux-$node_arch" >&2
+                        exit 1
+                    fi
+                    checksum="$(awk -v archive="$archive" '$2 == archive { print $1; exit }' "$download_dir/SHASUMS256.txt")"
+                    curl --fail --silent --show-error --location \
+                        "https://nodejs.org/dist/latest-v24.x/$archive" \
+                        -o "$download_dir/$archive"
+                    printf '%s  %s\\n' "$checksum" "$download_dir/$archive" | sha256sum --check -
+                    mkdir -p "$node_dir"
+                    tar -xJf "$download_dir/$archive" --strip-components=1 -C "$node_dir"
                 '''
+                withEnv(["PATH+NODE24=${env.WORKSPACE}/.tools/node24/bin"]) {
+                    sh 'node --version && npm ci'
+                }
             }
         }
 
         stage('Unit test') {
             steps {
-                sh 'npm test'
+                withEnv(["PATH+NODE24=${env.WORKSPACE}/.tools/node24/bin"]) {
+                    sh 'npm test'
+                }
             }
         }
 
