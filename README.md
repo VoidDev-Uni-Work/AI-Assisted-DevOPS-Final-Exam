@@ -10,8 +10,10 @@ The Jenkins agent needs `curl`, `tar`, `sha256sum`, and `kubectl`; the pipeline
 downloads the latest Node.js 24 Linux binary from the official distribution and
 verifies its checksum. Add a Jenkins **Secret file** credential with ID
 `iximiuz-kubeconfig`; its kubeconfig must contain working cluster credentials
-and target `https://kubernetes:6443`. The pipeline runs `npm ci` and `npm test`
-before deployment, then uses that credential for Kubernetes access.
+and target `https://kubernetes:6443`. The pipeline accepts a selected context,
+or selects the only context when the kubeconfig contains exactly one. It runs
+`npm ci` and `npm test` before deployment, then uses that credential for
+Kubernetes access.
 
 ## Deployment
 

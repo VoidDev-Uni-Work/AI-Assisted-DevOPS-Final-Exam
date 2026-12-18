@@ -59,6 +59,24 @@ pipeline {
                 withCredentials([file(credentialsId: 'iximiuz-kubeconfig', variable: 'KUBECONFIG')]) {
                     sh '''
                         set -eu
+
+                        kubeconfig_copy="$(mktemp)"
+                        cp "$KUBECONFIG" "$kubeconfig_copy"
+                        chmod 600 "$kubeconfig_copy"
+                        export KUBECONFIG="$kubeconfig_copy"
+                        trap 'rm -f "$kubeconfig_copy"' EXIT
+
+                        if ! current_context="$(kubectl config current-context 2>/dev/null)" || [ -z "$current_context" ]; then
+                            available_contexts="$(kubectl config get-contexts -o name)"
+                            current_context="$(printf '%s\\n' "$available_contexts" | sed -n '1p')"
+                            extra_context="$(printf '%s\\n' "$available_contexts" | sed -n '2p')"
+                            if [ -z "$current_context" ] || [ -n "$extra_context" ]; then
+                                echo "Kubeconfig must have a current-context or exactly one context; update the iximiuz-kubeconfig Jenkins credential." >&2
+                                exit 1
+                            fi
+                            kubectl config use-context "$current_context"
+                        fi
+
                         actual_server="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')"
                         if [ "$actual_server" != "$KUBERNETES_SERVER" ]; then
                             echo "Kubernetes context must target $KUBERNETES_SERVER (found: $actual_server)" >&2
@@ -82,7 +100,7 @@ pipeline {
 
                         kubectl port-forward "service/$APP_NAME" 18444:80 >/tmp/myapp-port-forward.log 2>&1 &
                         port_forward_pid=$!
-                        trap 'kill "$port_forward_pid" 2>/dev/null || true' EXIT
+                        trap 'kill "$port_forward_pid" 2>/dev/null || true; rm -f "$kubeconfig_copy"' EXIT
                         for attempt in $(seq 1 30); do
                             if curl --fail --silent http://127.0.0.1:18444/; then
                                 echo
