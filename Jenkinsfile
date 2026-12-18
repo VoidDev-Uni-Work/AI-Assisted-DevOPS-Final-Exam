@@ -54,6 +54,81 @@ pipeline {
             }
         }
 
+        stage('Deploy to target (systemd)') {
+            steps {
+                withCredentials([sshUserPrivateKey(
+                    credentialsId: 'iximiuz-target-ssh',
+                    keyFileVariable: 'SSH_KEY',
+                    usernameVariable: 'SSH_USER'
+                )]) {
+                    sh '''
+                        set -eu
+                        deploy_dir="/tmp/myapp-deploy-$BUILD_NUMBER"
+                        ssh_target() {
+                            ssh -i "$SSH_KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+                                "$SSH_USER@target" "$1"
+                        }
+
+                        ssh_target "mkdir -p '$deploy_dir'"
+                        scp -i "$SSH_KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+                            index.js package.json package-lock.json systemd/myapp.service \
+                            "$SSH_USER@target:$deploy_dir/"
+                        ssh_target "set -eu
+                            command -v node
+                            command -v npm
+                            sudo -n install -d /opt/myapp
+                            sudo -n install -m 0644 '$deploy_dir/index.js' /opt/myapp/index.js
+                            sudo -n install -m 0644 '$deploy_dir/package.json' /opt/myapp/package.json
+                            sudo -n install -m 0644 '$deploy_dir/package-lock.json' /opt/myapp/package-lock.json
+                            sudo -n npm ci --omit=dev --prefix /opt/myapp
+                            sudo -n install -m 0644 '$deploy_dir/myapp.service' /etc/systemd/system/myapp.service
+                            sudo -n systemctl daemon-reload
+                            sudo -n systemctl enable myapp
+                            sudo -n systemctl restart myapp
+                            sudo -n systemctl is-active --quiet myapp
+                            rm -rf '$deploy_dir'"
+
+                        curl --fail --silent --show-error --retry 30 --retry-connrefused \
+                            --retry-delay 2 http://target:4444/
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy to Docker VM') {
+            steps {
+                withCredentials([sshUserPrivateKey(
+                    credentialsId: 'iximiuz-docker-ssh',
+                    keyFileVariable: 'SSH_KEY',
+                    usernameVariable: 'SSH_USER'
+                )]) {
+                    sh '''
+                        set -eu
+                        deploy_dir="/tmp/myapp-docker-$BUILD_NUMBER"
+                        ssh_docker() {
+                            ssh -i "$SSH_KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+                                "$SSH_USER@docker" "$1"
+                        }
+
+                        ssh_docker "mkdir -p '$deploy_dir'"
+                        scp -i "$SSH_KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+                            Dockerfile index.js package.json package-lock.json \
+                            "$SSH_USER@docker:$deploy_dir/"
+                        ssh_docker "set -eu
+                            docker build -t myapp:$BUILD_NUMBER '$deploy_dir'
+                            if docker container inspect myapp >/dev/null 2>&1; then
+                                docker rm -f myapp
+                            fi
+                            docker run -d --name myapp --restart unless-stopped -p 4444:4444 myapp:$BUILD_NUMBER
+                            rm -rf '$deploy_dir'"
+
+                        curl --fail --silent --show-error --retry 30 --retry-connrefused \
+                            --retry-delay 2 http://docker:4444/
+                    '''
+                }
+            }
+        }
+
         stage('Deploy to Kubernetes') {
             steps {
                 withCredentials([file(credentialsId: 'iximiuz-kubeconfig', variable: 'KUBECONFIG')]) {
@@ -92,6 +167,8 @@ pipeline {
                         kubectl apply -f k8s/app.yaml
                         kubectl rollout restart "deployment/$APP_NAME"
                         kubectl rollout status "deployment/$APP_NAME" --timeout=180s
+                        kubectl wait --for=condition=Ready pod -l app=myapp --timeout=180s
+                        kubectl get pods -l app=myapp
                         ready_replicas="$(kubectl get deployment "$APP_NAME" -o jsonpath='{.status.readyReplicas}')"
                         if [ "${ready_replicas:-0}" -lt 1 ]; then
                             echo "Deployment has fewer than one ready replica" >&2
